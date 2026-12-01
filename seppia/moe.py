@@ -6,7 +6,7 @@ Gli esperti di un layer stanno in tre posti possibili:
   dequant + GEMM sui tensor core (prefill);
 * RAM: calcolati dai kernel AVX2 sulla CPU, in parallelo alla GPU;
 * RAM ma "streamati" in VRAM durante il prefill, quando molti token del blocco usano lo stesso esperto e conviene
-  una copia DMA (≈0,2 ms per 4,5 MB su PCIe 4.0) piuttosto che il calcolo su CPU.
+  una copia DMA (≈0,4 ms per 4,5 MB su PCIe 3.0 x16, ≈12 GB/s misurati) piuttosto che il calcolo su CPU.
 
 Le statistiche di routing (`counts`) servono al planner per scegliere quali esperti tenere in VRAM.
 """
@@ -337,7 +337,7 @@ def cpu_only_placement(cfg, store) -> Placement:
     return Placement(cfg, store, [], {fmt: 0 for fmt in {l.fmt for l in store.layouts}})
 
 
-def estimate_decode_ms(cfg, store, placement: Placement, cpu_gbs: float = 35.0, gpu_gbs: float = 750.0) -> dict:
+def estimate_decode_ms(cfg, store, placement: Placement, cpu_gbs: float = 25.0, gpu_gbs: float = 750.0) -> dict:
     """Stima grezza del tempo per token speso negli esperti (per il report del planner)."""
     passes = layer_passes(cfg)
     k = cfg.num_experts_per_tok

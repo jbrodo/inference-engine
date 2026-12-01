@@ -111,8 +111,8 @@ for ch in r:
 | `--ctx` | La KV cache è preallocata: ~33 KB/token per i layer full + 170 MB fissi per gli sliding | 32k di default; con `--ctx 8192` liberi ~0,8 GB → ~180 esperti in più in VRAM |
 | Monitor collegato alla 3080 Ti | Il desktop usa 0,3–1 GB di VRAM | La riserva predefinita è 1,5 GB; se puoi, collega il monitor alla grafica integrata, altrimenti prova `--vram-reserve 2.0` |
 | `--threads` | Il decode CPU è limitato dalla banda della RAM | Numero di **P-core** (es. 8 su 12900K/13900K). Gli E-core aiutano poco e aumentano la latenza |
-| XMP/EXPO nel BIOS | DDR4-3200 dual channel ≈ 40 GB/s effettivi; senza XMP spesso 2133–2666 | Attivalo: il decode scala quasi linearmente con la banda |
-| Slot PCIe | Il prefill copia esperti via PCIe | La GPU deve stare in uno slot x16 Gen4 |
+| XMP/EXPO nel BIOS | DDR4-3200 dual channel dovrebbe dare ≈ 38-42 GB/s in lettura; senza XMP o con un solo canale ≈ 25 | Il decode CPU è limitato dalla banda: misuralo con `seppia bench` (riga «CPU: … GB/s») o con un test di lettura della RAM. Sul PC di sviluppo la lettura saturava a 25,6 GB/s |
+| Slot PCIe | Il prefill copia esperti via PCIe (circa 12 GB/s su Gen3 x16, 25 su Gen4) | La GPU deve stare in uno slot x16 collegato alla CPU. Con CPU Intel di 10ª generazione il bus è comunque Gen3 |
 | `--bf16-dense` | Pesi densi in bf16 invece che int8 | Un po' più di qualità, circa 1,1 GB di VRAM in meno per gli esperti e decode più lento |
 | `--no-fuse` | Disattiva `torch.compile` nel decode | Solo se la compilazione dà problemi |
 | `--cpu-int8` | Kernel CPU con attivazioni int8 (~1% di errore per layer) | Solo se `seppia bench` mostra che la CPU, non la RAM, è il collo di bottiglia |
@@ -147,6 +147,19 @@ il GGUF `UD-IQ3_XXS` di Unsloth (esperti a circa 3 bit invece di 4,5, quindi qua
 macchina circa 1000 token/s di prefill e 46-49 token/s di decode (`llama-bench`, `--fit`).
 `--ctx 8192 --vram-reserve 1.0` esaurisce la memoria con un prompt lungo dopo uno corto: non usarlo.
 `seppia bench` usa token casuali: senza `--no-adaptive` salva alla chiusura un profilo ricavato da quelli.
+
+### Ricompressione degli ultimi layer (opzionale)
+
+I layer 20-23 del checkpoint ufficiale hanno gli esperti in MXFP8 (8,25 bit, 1 GB a layer): sono quelli che la CPU
+legge più volentieri, perché pochi stanno in VRAM. `seppia requant` crea una copia con quei layer in NVFP4 (4,5 bit):
+
+```bash
+seppia requant ~/models/inkling-seppia ~/models/inkling-seppia-nvfp4
+```
+
+Misurato sul PC di sviluppo: errore relativo sui pesi 9,6% per matrice; qualità (KL media su testi veri) 0,0039
+contro 0,0026 e stesso token migliore nel 98,3% dei casi contro il 99,6%; decode circa **+17%** con il contesto
+predefinito (30,5 contro 26,1 token/s) e circa +11% con `--ctx 8192` (31,7 contro 28,5). L'originale non viene toccato.
 
 ## Correttezza
 
