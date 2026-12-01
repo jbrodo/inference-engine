@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "seppia"
+version = "0.1.0"
+description = "Inference engine per Inkling 2 Mini su GPU consumer (RTX 3080 Ti 12 GB) con offload ibrido CPU/GPU degli esperti"
+requires-python = ">=3.10"
+dependencies = [
+  "torch>=2.5",
+  "transformers>=5.24",
+  "safetensors",
+  "numpy",
+  "ninja",
+  "psutil",
+  "huggingface_hub",
+]
+
+[project.scripts]
+seppia = "seppia.cli:main"
+
+[tool.setuptools]
+packages = ["seppia"]
+
+[tool.setuptools.package-data]
+seppia = []
