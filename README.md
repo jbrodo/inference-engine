@@ -56,6 +56,8 @@ consumer da 12 GB, usando la RAM di sistema e la CPU per la parte del modello ch
 
 ```bash
 git clone <questo repo> seppia && cd seppia
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -e .
 
 # 1. scarica i pesi ufficiali (~20 GB)
@@ -99,7 +101,7 @@ for ch in r:
 | Leva | Effetto | Consiglio |
 |---|---|---|
 | `--ctx` | La KV cache è preallocata: ~33 KB/token per i layer full + 170 MB fissi per gli sliding | 32k di default; con `--ctx 8192` liberi ~0,8 GB → ~180 esperti in più in VRAM |
-| Monitor collegato alla 3080 Ti | Il desktop usa 0,3–1 GB di VRAM | Se puoi, collega il monitor alla grafica integrata; altrimenti `--vram-reserve 2.0` |
+| Monitor collegato alla 3080 Ti | Il desktop usa 0,3–1 GB di VRAM | La riserva predefinita è 1,5 GB; se puoi, collega il monitor alla grafica integrata, altrimenti prova `--vram-reserve 2.0` |
 | `--threads` | Il decode CPU è limitato dalla banda della RAM | Numero di **P-core** (es. 8 su 12900K/13900K). Gli E-core aiutano poco e aumentano la latenza |
 | XMP/EXPO nel BIOS | DDR4-3200 dual channel ≈ 40 GB/s effettivi; senza XMP spesso 2133–2666 | Attivalo: il decode scala quasi linearmente con la banda |
 | Slot PCIe | Il prefill copia esperti via PCIe | La GPU deve stare in uno slot x16 Gen4 |
@@ -159,11 +161,16 @@ con quello eager sul modello vero. Fallo come primo passo; se un controllo falli
 
 ```
 seppia/
+  __main__.py   entry point per `python -m seppia`
+  cli.py        comandi `convert`, `chat`, `run`, `serve`, `bench`, `profile`, `selftest`
   convert.py     checkpoint HF -> dense.safetensors + experts.bin (rinomine riprese da transformers)
   formats.py     NVFP4 / MXFP8: layout dei record, dequant e quantizzazione di riferimento
+  loader.py      caricamento dei tensori densi e degli esperti dal formato convertito
   model.py       forward di Inkling2Loop con cache statiche, attention con bias/sink, loop + message gate
   moe.py         backend ibrido: pool VRAM, kernel GPU, kernel CPU in parallelo, streaming in prefill, planner
   engine.py      caricamento, piano della VRAM, prefill/decode, CUDA graph a segmenti, generazione
+  messages.py    formattazione dei messaggi e separazione di ragionamento e risposta
+  sampling.py    parametri e strategie di campionamento
   server.py      API OpenAI (stdlib)
   tools.py       selftest, bench, profile
 csrc/cpu/moe_cpu.cpp        esperti su CPU: AVX2/FMA/F16C, AVX-VNNI, OpenMP
