@@ -131,15 +131,30 @@ def _pack_layer(comps: dict[str, dict[str, torch.Tensor]], H: int, I: int, E: in
     return fmt, layout, records, factors
 
 
+def _weight_files(model_dir: str) -> list[str]:
+    """I file dei pesi del modello: quelli elencati nell'indice, se c'è (come fa transformers).
+
+    La cartella può contenere altri .safetensors, per esempio `mtp.safetensors`, che non fanno parte del modello.
+    """
+    index = os.path.join(model_dir, "model.safetensors.index.json")
+    if os.path.exists(index):
+        with open(index) as f:
+            names = set(json.load(f)["weight_map"].values())
+        files = sorted(os.path.join(model_dir, n) for n in names)
+    else:
+        files = sorted(glob.glob(os.path.join(model_dir, "*.safetensors")))
+    if not files:
+        raise SystemExit(f"nessun file .safetensors in {model_dir}")
+    return files
+
+
 def convert(model_dir: str, out_dir: str, verbose: bool = True) -> None:
     t0 = time.time()
     os.makedirs(out_dir, exist_ok=True)
     rename, tc, _ = _build_renamer(model_dir)
     H, I, E, L = tc.hidden_size, tc.moe_intermediate_size, tc.n_routed_experts, tc.num_hidden_layers
 
-    files = sorted(glob.glob(os.path.join(model_dir, "*.safetensors")))
-    if not files:
-        raise SystemExit(f"nessun file .safetensors in {model_dir}")
+    files = _weight_files(model_dir)
 
     dense: dict[str, torch.Tensor] = {}
     merge_sources: dict[str, dict[str, torch.Tensor]] = defaultdict(dict)

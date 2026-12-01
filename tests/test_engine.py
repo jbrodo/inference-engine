@@ -32,6 +32,7 @@ def test_engine():
         eng = Engine(EngineConfig(os.path.join(tmp, "sp"), device="cpu", max_ctx=128, prefill_chunk=16,
                                   expert_vram_gb=half, verbose=False))
         print(eng.report())
+        assert eng.max_ctx == 128
         greedy = SamplingParams(temperature=0)
         prompt = torch.randint(0, 290, (37,)).tolist()
         out, st = eng.generate(prompt, 12, greedy, stop_ids=set())

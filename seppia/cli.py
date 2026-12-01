@@ -9,7 +9,7 @@ import sys
 def _engine_args(p):
     p.add_argument("model", help="cartella convertita (output di `seppia convert`)")
     p.add_argument("--ctx", type=int, default=32768, help="contesto massimo in token (KV cache preallocata)")
-    p.add_argument("--vram-reserve", type=float, default=1.0, help="GB di VRAM lasciati liberi (default 1.0)")
+    p.add_argument("--vram-reserve", type=float, default=1.5, help="GB di VRAM lasciati liberi (default 1.5)")
     p.add_argument("--expert-vram", type=float, default=None, help="GB di VRAM per gli esperti (default: auto)")
     p.add_argument("--threads", type=int, default=None, help="thread CPU per gli esperti (default: core fisici)")
     p.add_argument("--no-graphs", action="store_true", help="disattiva i CUDA graph nel decode")
@@ -47,19 +47,38 @@ def _sp(a):
 
 
 def _stream_printer(engine):
-    tok = engine.tokenizer
-    state = {"ids": [], "n": 0}
+    """Callback che stampa il ragionamento (in grigio, solo su un terminale) e poi la risposta.
+
+    `on_token.parser.texts()` dà (ragionamento, risposta) completi a fine generazione."""
+    from .messages import OutputParser
+
+    parser = OutputParser(engine.tokenizer)
+    show_reasoning = sys.stdout.isatty()
+    sent = {"reasoning": 0, "content": 0}
 
     def on_token(t):
-        state["ids"].append(t)
-        text = tok.decode(state["ids"], skip_special_tokens=True)
-        safe = len(text.rstrip("\ufffd"))
-        if safe > state["n"]:
-            sys.stdout.write(text[state["n"] : safe])
-            sys.stdout.flush()
-            state["n"] = safe
+        parser.feed(t)
+        reasoning, content = parser.texts()
+        r_end, c_end = len(reasoning.rstrip("\ufffd")), len(content.rstrip("\ufffd"))
+        if show_reasoning and r_end > sent["reasoning"]:
+            sys.stdout.write("\033[2m" + reasoning[sent["reasoning"] : r_end] + "\033[0m")
+            sent["reasoning"] = r_end
+        if c_end > sent["content"]:
+            if sent["content"] == 0 and sent["reasoning"]:
+                sys.stdout.write("\n\n")
+            sys.stdout.write(content[sent["content"] : c_end])
+            sent["content"] = c_end
+        sys.stdout.flush()
 
+    on_token.parser = parser
     return on_token
+
+
+def _check_fits(eng, ids) -> str | None:
+    if len(ids) >= eng.max_ctx:
+        return (f"la conversazione ({len(ids)} token) riempie il contesto ({eng.max_ctx} token): "
+                "accorciala, usa /reset oppure avvia con --ctx più grande")
+    return None
 
 
 def main(argv=None):
@@ -84,6 +103,11 @@ def main(argv=None):
     _engine_args(p)
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8000)
+    p.add_argument("--cors-origin", action="append", default=[], metavar="ORIGINE",
+                   help="consente le richieste da una pagina web di questa origine (es. http://localhost:3000); "
+                        "ripetibile. Senza, le richieste con intestazione Origin sono rifiutate")
+    p.add_argument("--allow-host", action="append", default=[], metavar="NOME",
+                   help="nome Host aggiuntivo accettato quando il server ascolta solo su localhost; ripetibile")
 
     p = sub.add_parser("bench", help="misura prefill e decode")
     _engine_args(p)
@@ -113,7 +137,7 @@ def main(argv=None):
         if a.cmd == "serve":
             from .server import serve
 
-            serve(eng, a.host, a.port)
+            serve(eng, a.host, a.port, a.cors_origin, a.allow_host)
         elif a.cmd == "bench":
             from .tools import bench
 
@@ -128,6 +152,8 @@ def main(argv=None):
             profile(eng, texts)
         elif a.cmd == "run":
             ids = eng.chat_ids([{"role": "user", "content": a.prompt}])
+            if (problem := _check_fits(eng, ids)):
+                raise SystemExit(f"seppia: {problem}")
             _, st = eng.generate(ids, a.max_tokens, _sp(a), on_token=_stream_printer(eng))
             print(f"\n\n[{st['completion_tokens']} token, prefill {st['prefill_tok_s']:.0f} t/s, "
                   f"decode {st['decode_tok_s']:.1f} t/s]")
@@ -146,9 +172,25 @@ def main(argv=None):
                     eng.reset()
                     continue
                 msgs.append({"role": "user", "content": user})
+                ids = eng.chat_ids(msgs)
+                if (problem := _check_fits(eng, ids)):
+                    print(f"\033[31m{problem}\033[0m\n")
+                    msgs.pop()  # il messaggio non è entrato: la conversazione resta quella di prima
+                    continue
                 sys.stdout.write("\033[1minkling>\033[0m ")
-                out, st = eng.generate(eng.chat_ids(msgs), a.max_tokens, _sp(a), on_token=_stream_printer(eng))
-                msgs.append({"role": "assistant", "content": eng.tokenizer.decode(out, skip_special_tokens=True)})
+                printer = _stream_printer(eng)
+                try:
+                    out, st = eng.generate(ids, a.max_tokens, _sp(a), on_token=printer)
+                except (KeyboardInterrupt, ValueError) as e:
+                    # il motore ha già azzerato la cache: la conversazione riparte da qui con un nuovo prefill
+                    print(f"\n\033[31m[{'interrotto' if isinstance(e, KeyboardInterrupt) else e}]\033[0m\n")
+                    msgs.pop()
+                    continue
+                reasoning, answer = printer.parser.texts()
+                reply = {"role": "assistant", "content": answer}
+                if reasoning:
+                    reply["reasoning_content"] = reasoning
+                msgs.append(reply)
                 print(f"\n\033[2m[{st['completion_tokens']} token | prefill {st['prefilled_tokens']} token "
                       f"{st['prefill_tok_s']:.0f} t/s | decode {st['decode_tok_s']:.1f} t/s]\033[0m\n")
     finally:

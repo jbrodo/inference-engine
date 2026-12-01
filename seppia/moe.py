@@ -44,7 +44,7 @@ class Placement:
                 rest.append((li, e))
         free = {f: iter(sorted(set(range(capacity.get(f, 0))) - taken[f])) for f in capacity}
         for li, e in rest:
-            s = next(free[store.layouts[li].fmt], None)
+            s = next(free.get(store.layouts[li].fmt, iter(())), None)  # formato senza slot: resta sulla CPU
             if s is not None:
                 self.slot_map[li, e] = s
         self.used = {
@@ -82,7 +82,7 @@ def choose_experts(cfg, store, budget_bytes: int | None, counts: np.ndarray | No
         lay = store.layouts[li]
         ratio = passes[li] * freq[li] * CPU_COST[lay.fmt]
         items += [(float(ratio[e]), li, e, lay.record_bytes) for e in range(E)]
-    items.sort(key=lambda t: -t[0])
+    items.sort(key=lambda t: -t[0] / t[3])  # beneficio per byte di VRAM
     chosen, cap, used = [], {}, 0
     for _, li, e, nb in items:
         fmt = store.layouts[li].fmt

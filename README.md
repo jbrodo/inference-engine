@@ -68,7 +68,7 @@ seppia convert ~/models/Inkling-2-Mini ~/models/inkling-seppia
 seppia selftest ~/models/inkling-seppia
 
 # 4. (consigliato) profila il routing: sceglie gli esperti da tenere in VRAM
-seppia profile ~/models/inkling-seppia              # corpus interno IT/EN/codice
+seppia profile ~/models/inkling-seppia              # corpus interno IT/EN/codice (sostituisce il profilo precedente)
 seppia profile ~/models/inkling-seppia --file miei_prompt.txt   # meglio: prompt tipici tuoi
 
 # 5. usa il modello
@@ -77,6 +77,12 @@ seppia run ~/models/inkling-seppia "Spiegami il teorema di Bayes con un esempio"
 seppia serve ~/models/inkling-seppia --port 8000     # http://127.0.0.1:8000/v1
 seppia bench ~/models/inkling-seppia                 # misura prefill e decode
 ```
+
+Il server restituisce il ragionamento del modello nel campo `reasoning_content` e la risposta in `content`. Non ha
+autenticazione: per default rifiuta le richieste che arrivano da una pagina web (intestazione `Origin`) e, se ascolta
+solo su localhost, quelle con un `Host` diverso. Per usarlo da una web app nel browser: `--cors-origin
+http://localhost:3000`; per un nome di host aggiuntivo: `--allow-host`. Se lo apri su una rete (`--host 0.0.0.0`),
+chiunque la raggiunga può usare il modello.
 
 Client OpenAI:
 
@@ -93,12 +99,12 @@ for ch in r:
 | Leva | Effetto | Consiglio |
 |---|---|---|
 | `--ctx` | La KV cache è preallocata: ~33 KB/token per i layer full + 170 MB fissi per gli sliding | 32k di default; con `--ctx 8192` liberi ~0,8 GB → ~180 esperti in più in VRAM |
-| Monitor collegato alla 3080 Ti | Il desktop usa 0,3–1 GB di VRAM | Se puoi, collega il monitor alla grafica integrata; altrimenti `--vram-reserve 1.5` |
+| Monitor collegato alla 3080 Ti | Il desktop usa 0,3–1 GB di VRAM | Se puoi, collega il monitor alla grafica integrata; altrimenti `--vram-reserve 2.0` |
 | `--threads` | Il decode CPU è limitato dalla banda della RAM | Numero di **P-core** (es. 8 su 12900K/13900K). Gli E-core aiutano poco e aumentano la latenza |
 | XMP/EXPO nel BIOS | DDR4-3200 dual channel ≈ 40 GB/s effettivi; senza XMP spesso 2133–2666 | Attivalo: il decode scala quasi linearmente con la banda |
 | Slot PCIe | Il prefill copia esperti via PCIe | La GPU deve stare in uno slot x16 Gen4 |
 | `--cpu-int8` | Kernel CPU con attivazioni int8 (~1% di errore per layer) | Solo se `seppia bench` mostra che la CPU, non la RAM, è il collo di bottiglia |
-| `seppia profile` | Esperti in VRAM scelti sul tuo carico | Rifallo se cambi tipo d'uso (codice vs chat in italiano) |
+| `seppia profile` | Esperti in VRAM scelti sul tuo carico | Sostituisce il profilo salvato: rifallo se cambi tipo d'uso. Durante l'uso il profilo si aggiorna da solo, e il vecchio uso conta la metà dopo circa 10 mila token nuovi |
 
 ### Budget di memoria indicativo (12 GB)
 
@@ -106,18 +112,23 @@ for ch in r:
 |---|---|
 | Pesi densi (attention, router, gate, lm_head) | ~2,4 |
 | KV cache 32k token | ~1,2 |
-| Riserva (attivazioni, cuBLAS, CUDA graph) | 1,0 |
-| **Esperti in VRAM** | **~6,5–7** (circa metà dei 3072 esperti: quasi tutti quelli dei layer del loop) |
+| Riserva (attivazioni, cuBLAS, CUDA graph) | 1,5 |
+| **Esperti in VRAM** | **~5,9** (circa 1300 dei 3072 esperti, in gran parte dei layer del loop) |
 
 All'avvio Seppia stampa il piano reale (esperti per layer, stima dei millisecondi CPU/GPU per token).
 
-### Prestazioni attese
+### Prestazioni misurate
 
-Non ho potuto misurarle sulla tua macchina. Stima dal modello di banda: per token la CPU legge ~0,6 GB di esperti
-dalla RAM (~15–20 ms a 35–40 GB/s) e la GPU ~5 GB (pesi densi applicati 48 volte per il loop, esperti residenti,
-lm_head; ~6 ms), in parte sovrapposti. Ordine di grandezza **20–30 token/s in decode**, prefill da
-centinaia a migliaia di token/s. `seppia bench` ti dà i numeri veri: se il decode è molto sotto, guarda prima
-banda RAM (XMP) e thread.
+RTX 3080 Ti, i9-10900K (10 thread), contesto 32k, impostazioni predefinite:
+
+| Condizione | Decode | Esperti serviti dalla VRAM |
+|---|---|---|
+| Senza profilo di routing | circa 16-17 token/s | 67% |
+| Con `seppia profile` (corpus interno), misurato su testi diversi | **circa 20,6 token/s** | 76% |
+
+Prefill: circa 320 token/s con 512 token e circa 600 token/s con 6000 token. Il tempo per token è soprattutto sulla
+CPU (esperti letti dalla RAM, circa 30 GB/s misurati dal kernel CPU): se il decode è basso, controlla XMP e thread.
+`seppia bench` usa token casuali: senza `--no-adaptive` salva alla chiusura un profilo ricavato da quelli.
 
 ## Correttezza
 
@@ -134,7 +145,11 @@ pip install pytest && pytest tests/ -s
 * `test_hybrid.py`: metà esperti "in VRAM" e metà sul kernel CPU C++, percorsi decode e prefill, ripianificazione.
 * `test_engine.py`: generazione greedy identica a transformers, riuso del prefisso tra turni.
 * `test_cpu_kernels.py`: kernel AVX2 contro il riferimento (esatto: ~3e-7).
-* `test_server.py`: API OpenAI, streaming, stringhe di stop.
+* `test_server.py`: API OpenAI, streaming, stringhe di stop, parametri `null`, errori, limite del contesto, rifiuto
+  delle richieste da pagine web, ragionamento separato dalla risposta.
+* `test_dequant.py`: decompressione degli esperti contro il caricatore ufficiale di transformers, su byte casuali
+  (indipendente dalle funzioni di Seppia), e file estranei nella cartella del modello.
+* `test_profile.py`: profili di routing, scelta degli esperti per byte di VRAM, separazione del ragionamento.
 
 I kernel CUDA sono compilati per sm_86 senza spill di registri, ma **non ho potuto eseguirli su una GPU**:
 `seppia selftest` li confronta con i riferimenti in torch sulla tua 3080 Ti, e confronta il decode con CUDA graph

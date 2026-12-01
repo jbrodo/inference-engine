@@ -19,6 +19,7 @@
 #include <torch/extension.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -33,6 +34,18 @@
 #endif
 
 namespace {
+
+// Numero di thread OpenMP richiesto. `omp_set_num_threads` vale solo per il thread che lo chiama: un thread creato
+// dopo (come quello del prefill in Python) riparte dal default, cioè tutti i processori logici. Per questo il valore
+// si tiene qui e si applica a ogni chiamata, da qualunque thread arrivi.
+std::atomic<int> g_threads{0};
+
+void apply_threads() {
+#ifdef _OPENMP
+  const int n = g_threads.load();
+  if (n > 0) omp_set_num_threads(n);
+#endif
+}
 
 constexpr int ALIGN = 256;
 constexpr int FMT_NVFP4 = 0;
@@ -225,6 +238,7 @@ void moe_forward(torch::Tensor records, int64_t fmt, int64_t H, int64_t I, torch
   TORCH_CHECK(ids.dtype() == torch::kInt32 && wts.dtype() == torch::kFloat32 && on_cpu.dtype() == torch::kBool);
   TORCH_CHECK(factors.dtype() == torch::kFloat32 && factors.is_contiguous());
   init_tables();
+  apply_threads();
   const Layout L((int)fmt, (int)H, (int)I);
   TORCH_CHECK(records.size(1) == L.record, "dimensione record inattesa: ", records.size(1), " vs ", L.record);
   TORCH_CHECK(H % 32 == 0 && I % 32 == 0, "H e I devono essere multipli di 32");
@@ -359,8 +373,17 @@ void moe_forward(torch::Tensor records, int64_t fmt, int64_t H, int64_t I, torch
 }
 
 void set_threads(int64_t n) {
+  g_threads.store((int)n);
+  apply_threads();
+}
+
+// Thread che userebbe `moe_forward` se fosse chiamata ora da questo thread (per i test).
+int64_t active_threads() {
+  apply_threads();
 #ifdef _OPENMP
-  omp_set_num_threads((int)n);
+  return omp_get_max_threads();
+#else
+  return 1;
 #endif
 }
 
@@ -393,5 +416,6 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
         py::arg("H"), py::arg("I"), py::arg("factors"), py::arg("x"), py::arg("ids"), py::arg("wts"), py::arg("on_cpu"),
         py::arg("gate_cap"), py::arg("up_cap"), py::arg("out"), py::arg("precise") = true);
   m.def("set_threads", &set_threads);
+  m.def("active_threads", &active_threads);
   m.def("isa", &isa);
 }

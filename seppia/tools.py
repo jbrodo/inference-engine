@@ -147,7 +147,7 @@ def selftest(model_dir: str | None = None, verbose: bool = True) -> bool:
         from .sampling import SamplingParams
 
         print("Confronto CUDA graph / eager sul modello vero...")
-        eng = Engine(EngineConfig(model_dir, max_ctx=4096, verbose=False))
+        eng = Engine(EngineConfig(model_dir, max_ctx=8192, verbose=False, adaptive=False))
         prompt = eng.chat_ids([{"role": "user", "content": "Elenca tre fiumi italiani."}])
         greedy = SamplingParams(temperature=0)
         out_g, st = eng.generate(prompt, 24, greedy, stop_ids=set())
@@ -155,8 +155,9 @@ def selftest(model_dir: str | None = None, verbose: bool = True) -> bool:
         graph_used = eng.graph is not None and eng.graph.ready and not eng.graph.failed
         check("cattura CUDA graph", graph_used, "grafi attivi" if graph_used else "cattura fallita, decode in eager")
 
-        # un blocco di prefill pieno è il picco di memoria: un prompt corto non lo mette alla prova
-        long_len = eng.ec.prefill_chunk + 52
+        # picco di memoria: più blocchi di prefill pieni con i CUDA graph già catturati. Con un solo blocco una
+        # riserva di VRAM troppo piccola può passare inosservata
+        long_len = 3 * eng.ec.prefill_chunk + 52
         long_prompt = np.random.default_rng(0).integers(1000, min(eng.cfg.unpadded_vocab_size, 100000),
                                                         long_len).tolist()
         try:
@@ -216,28 +217,26 @@ def bench(engine, prompt_len=512, gen_len=128, runs=2):
 
 
 def profile(engine, texts: list[str] | None = None, save: bool = True):
+    """Calcola il profilo di routing sui testi dati (default: corpus interno) e SOSTITUISCE quello precedente."""
     texts = texts or CALIBRATION
     engine.experts.counts.zero_()
-    base = engine.base_counts
     engine.base_counts = None
     t0 = time.time()
     n = 0
     for t in texts:
         ids = engine.chat_ids([{"role": "user", "content": t}])
         engine.reset()
-        engine.generate(ids, 64, stop_ids=set())
-        n += len(ids) + 64
+        _, st = engine.generate(ids, 64)  # si ferma alla fine della risposta: oltre non c'è un uso reale
+        n += st["prompt_tokens"] + st["completion_tokens"]
     counts = engine.routing_counts()
-    if base is not None:
-        counts = counts + base
     engine.base_counts = counts
     engine.experts.counts.zero_()
     if save:
         np.savez(engine.profile_path, counts=counts)
     moved = engine.replan()
-    print(f"profilo: {n} token in {time.time() - t0:.0f}s, salvato in {engine.profile_path}; "
-          f"{moved / 1e6:.0f} MB di esperti riallocati")
-    c = counts.astype(np.float64)
+    print(f"profilo: {n} token in {time.time() - t0:.0f}s, salvato in {engine.profile_path} (sostituisce il "
+          f"precedente); {moved / 1e6:.0f} MB di esperti riallocati")
+    c = counts
     top = np.sort(c, axis=1)[:, ::-1]
     cov = top[:, : max(1, c.shape[1] // 4)].sum(1) / np.maximum(c.sum(1), 1)
     print("quota di routing coperta dal 25% di esperti più usati, per layer:",

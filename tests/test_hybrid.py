@@ -40,7 +40,7 @@ def test_hybrid():
             assert rel < 1e-4 and agree == 1.0
         # stabilità degli slot quando si ripianifica
         counts = hyb.counts.cpu().numpy()
-        chosen2, cap2 = choose_experts(cfg, store, half, counts)
+        chosen2, cap2 = choose_experts(cfg, store, None, counts, capacity=cap)  # come Engine.replan
         pl2 = Placement(cfg, store, chosen2, cap, prev=pl.slot_map)
         kept = ((pl.slot_map >= 0) & (pl2.slot_map == pl.slot_map)).sum()
         print("ripianificazione: esperti che restano nello stesso slot:", int(kept))

@@ -18,6 +18,17 @@ from .moe import HybridExperts, Placement, choose_experts, estimate_decode_ms
 from .sampling import SamplingParams, sample
 
 GB = 1e9
+# Il profilo di routing salvato perde metà del suo peso ogni PROFILE_HALF_LIFE richieste agli esperti osservate
+# (un token ne genera 48 layer x 8 = 384: circa 10 mila token). Il vecchio uso conta sempre meno, ma non sparisce.
+PROFILE_HALF_LIFE = 4_000_000
+
+
+def merge_counts(base: np.ndarray | None, session: np.ndarray) -> np.ndarray:
+    """Conteggi di routing: profilo salvato (con decadimento) + osservato in questa sessione. float64."""
+    session = session.astype(np.float64)
+    if base is None:
+        return session
+    return base.astype(np.float64) * 0.5 ** (session.sum() / PROFILE_HALF_LIFE) + session
 
 
 @dataclass
@@ -25,7 +36,7 @@ class EngineConfig:
     model_dir: str
     device: str = "cuda"
     max_ctx: int = 32768
-    vram_reserve_gb: float = 1.0  # attivazioni, workspace cuBLAS, CUDA graph, frammentazione
+    vram_reserve_gb: float = 1.5  # attivazioni, workspace cuBLAS, CUDA graph, frammentazione
     expert_vram_gb: float | None = None  # forza il budget esperti (default: tutta la VRAM libera - riserva)
     cpu_threads: int | None = None  # default: core fisici
     cuda_graphs: bool = True
@@ -109,6 +120,10 @@ class Engine:
 
     # ------------------------------------------------------------------------------------------------------------
     @property
+    def max_ctx(self) -> int:
+        return self.session.max_len
+
+    @property
     def tokenizer(self):
         if self._tok is None:
             from transformers import AutoTokenizer
@@ -164,12 +179,11 @@ class Engine:
         if os.path.exists(self.profile_path):
             c = np.load(self.profile_path)["counts"]
             if c.shape == (self.store.num_layers, self.store.num_experts):
-                return c.astype(np.int64)
+                return c.astype(np.float64)
         return None
 
     def routing_counts(self) -> np.ndarray:
-        c = self.experts.counts.cpu().numpy().astype(np.int64)
-        return c if self.base_counts is None else c + self.base_counts
+        return merge_counts(self.base_counts, self.experts.counts.cpu().numpy())
 
     def save_profile(self, path: str | None = None):
         np.savez(path or self.profile_path, counts=self.routing_counts())
@@ -368,6 +382,10 @@ class GraphDecoder:
         self.cpu_dirty = [False] * n
         self.calls: list[int] = []
         self.segments: list[tuple[str, torch.cuda.CUDAGraph, int | None]] = []
+        # il pool dei grafi non può usare la memoria tenuta in cache da PyTorch (dopo un prefill lungo è quasi
+        # tutta quella libera): va restituita al driver, come fa il gestore `torch.cuda.graph`
+        torch.cuda.synchronize()
+        torch.cuda.empty_cache()
         self.pool = torch.cuda.graph_pool_handle()
         stream = torch.cuda.Stream(dev)
         stream.wait_stream(torch.cuda.current_stream(dev))

@@ -70,6 +70,16 @@ def bench(fmt, H=2304, I=1152, E=8, k=8, iters=5, precise=True):
     print(f"{fmt} precise={precise}: 8 esperti dimensione reale in {dt * 1e3:.2f} ms -> {gb / dt:.1f} GB/s effettivi")
 
 
+def test_thread_count_applies_to_every_thread():
+    """`omp_set_num_threads` vale solo per il thread che lo chiama: il prefill gira su un altro thread."""
+    import concurrent.futures as cf
+
+    ext = cpu_ext()
+    ext.set_threads(3)
+    with cf.ThreadPoolExecutor(1) as pool:
+        assert ext.active_threads() == 3 and pool.submit(ext.active_threads).result() == 3
+
+
 def test_kernels():
     check(NVFP4)
     check(NVFP4, precise=False)
