@@ -92,6 +92,11 @@ def main(argv=None):
     p.add_argument("hf_dir")
     p.add_argument("out_dir")
 
+    p = sub.add_parser("requant", help="copia un modello convertito ricomprimendo in NVFP4 gli esperti MXFP8")
+    p.add_argument("src")
+    p.add_argument("dst")
+    p.add_argument("--layers", default=None, help="elenco di layer (es. 20,21,22,23); default: tutti quelli MXFP8")
+
     p = sub.add_parser("chat", help="chat interattiva nel terminale")
     _engine_args(p)
     _sampling(p)
@@ -130,6 +135,11 @@ def main(argv=None):
         from .convert import convert
 
         return convert(a.hf_dir, a.out_dir)
+    if a.cmd == "requant":
+        from .requant import requant
+
+        requant(a.src, a.dst, {int(x) for x in a.layers.split(",")} if a.layers else None)
+        return 0
     if a.cmd == "selftest":
         from .tools import selftest
 

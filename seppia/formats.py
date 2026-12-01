@@ -31,6 +31,7 @@ FORMATS = (NVFP4, MXFP8)
 FORMAT_ID = {NVFP4: 0, MXFP8: 1}
 
 E2M1_VALUES = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, -0.0, -0.5, -1.0, -1.5, -2.0, -3.0, -4.0, -6.0)
+E2M1_MIDPOINTS = (0.25, 0.75, 1.25, 1.75, 2.5, 3.5, 5.0)
 ALIGN = 256
 
 
@@ -137,8 +138,8 @@ def quantize_nvfp4(x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, float]:
     scale = (bmax / 6.0).clamp(min=2.0**-9).to(torch.float8_e4m3fn)
     sf = scale.float()
     q = xs / sf[..., None]
-    lut = _e2m1_lut(x.device)
-    idx = (q.abs()[..., None] - lut[:8].view(1, 1, 1, 8)).abs().argmin(-1)
+    # livello E2M1 più vicino: soglie a metà fra i valori; un valore esattamente a metà va al livello minore
+    idx = torch.bucketize(q.abs().contiguous(), torch.tensor(E2M1_MIDPOINTS, device=x.device))
     code = idx + 8 * (q < 0).long()
     code = code.view(R, C)
     packed = (code[:, 0::2] | (code[:, 1::2] << 4)).to(torch.uint8)
