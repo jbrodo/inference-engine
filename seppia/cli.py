@@ -13,6 +13,9 @@ def _engine_args(p):
     p.add_argument("--expert-vram", type=float, default=None, help="GB di VRAM per gli esperti (default: auto)")
     p.add_argument("--threads", type=int, default=None, help="thread CPU per gli esperti (default: core fisici)")
     p.add_argument("--no-graphs", action="store_true", help="disattiva i CUDA graph nel decode")
+    p.add_argument("--bf16-dense", action="store_true",
+                   help="pesi densi in bf16 invece che int8 (più VRAM usata e decode più lento, qualità un po' più alta)")
+    p.add_argument("--no-fuse", action="store_true", help="disattiva la fusione dei kernel (torch.compile) nel decode")
     p.add_argument("--prefill-chunk", type=int, default=2048)
     p.add_argument("--stream-min", type=int, default=4, help="token minimi per streamare un esperto in prefill")
     p.add_argument("--cpu-int8", action="store_true", help="kernel CPU int8 (più veloce su CPU lente, ~1%% errore)")
@@ -26,7 +29,7 @@ def _engine(a):
 
     return Engine(EngineConfig(
         model_dir=a.model, device=a.device, max_ctx=a.ctx, vram_reserve_gb=a.vram_reserve,
-        expert_vram_gb=a.expert_vram, cpu_threads=a.threads, cuda_graphs=not a.no_graphs,
+        expert_vram_gb=a.expert_vram, cpu_threads=a.threads, cuda_graphs=not a.no_graphs, fuse=not a.no_fuse, dense_int8=not a.bf16_dense,
         prefill_chunk=a.prefill_chunk, stream_min_tokens=a.stream_min, cpu_precise=not a.cpu_int8,
         pin_experts=not a.no_pin, adaptive=not a.no_adaptive,
     ))

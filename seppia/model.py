@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 import torch
 import torch.nn.functional as F
 
+from .w8 import Q8, quantize_model_weights
+
 SINK = -2
 EMPTY = -1
 
@@ -106,6 +108,8 @@ def softcap(x, cap):
 
 
 def linear(x, w):
+    if isinstance(w, Q8):
+        return w.apply(x)
     return F.linear(x.to(w.dtype), w)
 
 
@@ -256,6 +260,7 @@ class InklingModel:
         self.K = cfg.conv_kernel_size
         self.embed_device = torch.device(embed_device or device)
         self.decode_attn = None  # kernel CUDA opzionale (seppia_cuda.decode_attention)
+        self.fused = None  # FusedDecoder: decode di un token con regioni fuse (vedi fused.py)
         self.w = {}
         known = ("layers.", "embed_tokens.", "norm.", "final_input.", "message_input.", "lm_head.")
         self.ignored = [n for n in weights if not n.startswith(known) and n != "experts.factors"]
@@ -320,7 +325,21 @@ class InklingModel:
         e = self.w["embed_tokens.weight"][ids.to(self.embed_device)].to(self.device)
         return rms_norm(e, self.w["embed_tokens.embed_norm.weight"], self.eps)
 
+    def quantize_dense(self) -> int:
+        """Pesi densi int8 (W8A16). Ritorna i byte di VRAM liberati."""
+        saved = quantize_model_weights(self.w)
+        if self.device.type == "cuda":
+            torch.cuda.empty_cache()
+        return saved
+
+    def enable_fused(self) -> None:
+        from .fused import FusedDecoder
+
+        self.fused = FusedDecoder(self)
+
     def lm_head(self, h: torch.Tensor) -> torch.Tensor:
+        if self.fused is not None and h.shape[0] == 1:
+            return self.fused.lm_head(h)
         return softcap(linear(h, self.w["lm_head.weight"]).float(), self.cfg.final_logit_softcapping)
 
     def message_gate(self, p, h, msg):
@@ -459,6 +478,8 @@ class InklingModel:
 
     # ------------------------------------------------------------------------------------------------------------
     def router(self, li, x):
+        if self.fused is not None and x.shape[0] == 1:
+            return self.fused.route(li, x)
         cfg, p = self.cfg, f"layers.{li}.mlp.gate."
         logits = x.float() @ self.w[p + "weight"].t()
         scores = torch.sigmoid(logits)
@@ -474,6 +495,8 @@ class InklingModel:
 
     def layer(self, li, cache, h, blocks, msgs, qpos, moe, kv_len=None):
         """Un decoder layer. `moe(li, x) -> y` esegue router + esperti."""
+        if self.fused is not None and h.shape[0] == 1:
+            return self.fused.layer(li, cache, h, blocks, msgs, qpos, moe, kv_len)
         cfg, w, eps = self.cfg, self.w, self.eps
         p = f"layers.{li}."
         dtype = h.dtype
@@ -518,6 +541,8 @@ class InklingModel:
 
     def message_source(self, prev_blocks, prev_h):
         """Blocchi della passata precedente da cui si leggono i messaggi: [T, B, H] fp32."""
+        if self.fused is not None and prev_h.shape[0] == 1:
+            return self.fused.message_source(prev_blocks, prev_h)
         return unweighted_rms(torch.stack([*prev_blocks, prev_h], dim=1).float())
 
     def message(self, source, j):
@@ -525,6 +550,8 @@ class InklingModel:
 
         Si calcolano un layer alla volta: tutti insieme sarebbero [nloop, T, 4, H], circa 0,9 GB con 2048 token.
         """
+        if self.fused is not None and source.shape[0] == 1:
+            return self.fused.message_for(source, j)
         q = self.w["message_input.query"][j].float()  # [4, H]
         logits = torch.einsum("nh,tbh->tnb", q, source) * source.shape[-1] ** -0.5
         return torch.einsum("tnb,tbh->tnh", torch.softmax(logits, dim=-1), source)
@@ -563,5 +590,7 @@ class InklingModel:
                 h, blocks = run(li, cfg.instance(li, p), h, blocks, self.message(source, j))
         for li in range(le, cfg.num_hidden_layers):
             h, blocks = run(li, li, h, blocks, None)
+        if self.fused is not None and h.shape[0] == 1:
+            return self.fused.finish(blocks, h)
         h = block_attention(blocks, h, self.w["final_input.query"])[0]
         return rms_norm(h, self.w["norm.weight"], self.eps).to(self.dtype)

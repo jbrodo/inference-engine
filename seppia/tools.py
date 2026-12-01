@@ -120,6 +120,17 @@ def selftest(model_dir: str | None = None, verbose: bool = True) -> bool:
         report(f"GPU dequant {fmt}", max(_rel(gu, gu_ref), _rel(dn, dn_ref)), 1e-2)
 
     if torch.cuda.is_available():
+        from .w8 import Q8
+
+        torch.manual_seed(0)
+        for n, k in ((1024, 2304), (2304, 3072), (20000, 2304)):
+            w = (torch.randn(n, k, device="cuda") * 0.05).bfloat16()
+            x = torch.randn(1, k, device="cuda").bfloat16()
+            q8 = Q8.from_weight(w)
+            got = cuda_ext().w8_gemv(x, q8.q, q8.scale).float()
+            report(f"GPU GEMV int8 {n}x{k}", _rel(got, (q8.dequantize(torch.float32) @ x.float().t()).t()), 1e-2)
+            report(f"GPU GEMV int8 {n}x{k} contro bf16", _rel(got, torch.nn.functional.linear(x, w).float()), 2e-2)
+    if torch.cuda.is_available():
         ext = cuda_ext()
         torch.manual_seed(0)
         nh, nkv, hd, R = 24, 8, 128, 1024
@@ -152,6 +163,9 @@ def selftest(model_dir: str | None = None, verbose: bool = True) -> bool:
         greedy = SamplingParams(temperature=0)
         out_g, st = eng.generate(prompt, 24, greedy, stop_ids=set())
         # senza questo controllo, una cattura fallita farebbe confrontare l'eager con se stesso
+        if not eng.fused and verbose:
+            print("  [AVVISO] decode fuso (torch.compile) non attivo: il decode sarà più lento. Prova --no-fuse per "
+                  "nasconderlo oppure controlla che torch.compile funzioni (serve un compilatore C++)")
         graph_used = eng.graph is not None and eng.graph.ready and not eng.graph.failed
         check("cattura CUDA graph", graph_used, "grafi attivi" if graph_used else "cattura fallita, decode in eager")
 

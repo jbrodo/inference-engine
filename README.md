@@ -37,6 +37,13 @@ consumer da 12 GB, usando la RAM di sistema e la CPU per la parte del modello ch
   dall'uso) vincono gli esperti che il *tuo* carico usa di più.
 * **Decode**: CUDA graph a segmenti (97 lanci di grafo per token invece di migliaia di kernel da Python). A ogni
   blocco MoE la GPU calcola gli esperti residenti mentre la CPU calcola gli altri.
+* **Decode fuso**: il decode di un token lancerebbe circa 11.800 kernel minuscoli (normalizzazioni, convoluzioni,
+  attention residuals). Le parti fra un kernel mio e l'altro sono funzioni pure compilate con `torch.compile`, che
+  le fonde (circa 4.100 kernel per token). La prima volta la compilazione richiede circa 30 secondi (poi è in cache
+  in `~/.cache/seppia/inductor`); se non è disponibile si prosegue senza (`--no-fuse` la disattiva).
+* **Pesi densi int8**: attention, gate di uscita e lm_head (2,3 GB in bf16, riletti 48 volte per token) sono int8 con
+  una scala per riga: si leggono metà dei byte e si liberano circa 1,1 GB di VRAM per altri esperti. Differenza di
+  qualità misurata: KL media 0,0025 contro 0,0019 di due esecuzioni identiche in bf16 (`--bf16-dense` la evita).
 * **Attention di decode**: kernel split-K dedicato (flash-decoding) in fp32 con maschera, bias relativo, sink e GQA
   in un solo passaggio; salta le posizioni vuote, quindi il costo segue la lunghezza reale del contesto.
 * **Prefill**: blocchi da 2048 token; per un esperto non residente usato da molti token conviene copiarlo via PCIe
@@ -48,7 +55,8 @@ consumer da 12 GB, usando la RAM di sistema e la CPU per la parte del modello ch
 
 * **Linux o WSL2** (Windows nativo non è supportato: le estensioni si compilano con gcc + nvcc).
 * Driver NVIDIA recente, **CUDA toolkit** (nvcc) della stessa versione major del tuo PyTorch.
-* Python ≥ 3.10, PyTorch ≥ 2.5 con CUDA, `transformers` ≥ 5.24 (contiene il modello `inkling2_loop`).
+* Python ≥ 3.10, PyTorch ≥ 2.6 con CUDA, `transformers` ≥ 5.24 (contiene il modello `inkling2_loop`), un compilatore
+  C/C++ (anche per `torch.compile`).
 * ~40 GB di disco (checkpoint originale + formato Seppia; l'originale si può cancellare dopo la conversione).
 * RAM: 15,7 GB di esperti (copiati in memoria pinned) + ~1 GB di embedding. Con 64 GB stai largo.
 
@@ -105,6 +113,8 @@ for ch in r:
 | `--threads` | Il decode CPU è limitato dalla banda della RAM | Numero di **P-core** (es. 8 su 12900K/13900K). Gli E-core aiutano poco e aumentano la latenza |
 | XMP/EXPO nel BIOS | DDR4-3200 dual channel ≈ 40 GB/s effettivi; senza XMP spesso 2133–2666 | Attivalo: il decode scala quasi linearmente con la banda |
 | Slot PCIe | Il prefill copia esperti via PCIe | La GPU deve stare in uno slot x16 Gen4 |
+| `--bf16-dense` | Pesi densi in bf16 invece che int8 | Un po' più di qualità, circa 1,1 GB di VRAM in meno per gli esperti e decode più lento |
+| `--no-fuse` | Disattiva `torch.compile` nel decode | Solo se la compilazione dà problemi |
 | `--cpu-int8` | Kernel CPU con attivazioni int8 (~1% di errore per layer) | Solo se `seppia bench` mostra che la CPU, non la RAM, è il collo di bottiglia |
 | `seppia profile` | Esperti in VRAM scelti sul tuo carico | Sostituisce il profilo salvato: rifallo se cambi tipo d'uso. Durante l'uso il profilo si aggiorna da solo, e il vecchio uso conta la metà dopo circa 10 mila token nuovi |
 
@@ -121,15 +131,21 @@ All'avvio Seppia stampa il piano reale (esperti per layer, stima dei millisecond
 
 ### Prestazioni misurate
 
-RTX 3080 Ti, i9-10900K (10 thread), contesto 32k, impostazioni predefinite:
+RTX 3080 Ti, i9-10900K (10 thread), impostazioni predefinite salvo dove indicato. Decode su testi veri (italiano,
+inglese, codice) diversi da quelli del profilo:
 
-| Condizione | Decode | Esperti serviti dalla VRAM |
+| Configurazione | Decode | Esperti serviti dalla VRAM |
 |---|---|---|
-| Senza profilo di routing | circa 16-17 token/s | 67% |
-| Con `seppia profile` (corpus interno), misurato su testi diversi | **circa 20,6 token/s** | 76% |
+| Versione iniziale (bf16, senza fusione), con `seppia profile` | circa 20,6 token/s | 76% |
+| **Predefinita** (fusione + pesi int8), con `seppia profile` | **circa 26 token/s** | 77% |
+| **`--ctx 8192`** (consigliata se non ti serve un contesto lungo) | **circa 31 token/s** | 81% |
+| Predefinita, senza profilo di routing | circa 24 token/s | 72% (senza fusione né int8: 16-17 token/s, 67%) |
 
-Prefill: circa 320 token/s con 512 token e circa 600 token/s con 6000 token. Il tempo per token è soprattutto sulla
-CPU (esperti letti dalla RAM, circa 30 GB/s misurati dal kernel CPU): se il decode è basso, controlla XMP e thread.
+Prefill: circa 600 token/s con 6000 token. Il tempo per token è la somma di GPU (circa 14 ms) e CPU (esperti non in
+VRAM, letti dalla RAM a circa 25 GB/s): se il decode è basso, controlla XMP e thread. Per confronto, `llama.cpp` con
+il GGUF `UD-IQ3_XXS` di Unsloth (esperti a circa 3 bit invece di 4,5, quindi qualità diversa) dà sulla stessa
+macchina circa 1000 token/s di prefill e 46-49 token/s di decode (`llama-bench`, `--fit`).
+`--ctx 8192 --vram-reserve 1.0` esaurisce la memoria con un prompt lungo dopo uno corto: non usarlo.
 `seppia bench` usa token casuali: senza `--no-adaptive` salva alla chiusura un profilo ricavato da quelli.
 
 ## Correttezza
@@ -147,6 +163,8 @@ pip install pytest && pytest tests/ -s
 * `test_hybrid.py`: metà esperti "in VRAM" e metà sul kernel CPU C++, percorsi decode e prefill, ripianificazione.
 * `test_engine.py`: generazione greedy identica a transformers, riuso del prefisso tra turni.
 * `test_cpu_kernels.py`: kernel AVX2 contro il riferimento (esatto: ~3e-7).
+* `test_w8.py`: kernel int8 contro il riferimento, anche dentro `torch.compile` e un CUDA graph (serve una GPU).
+* `test_fused.py`: decode fuso contro decode normale in fp32 (errore ~1e-6; serve una GPU).
 * `test_server.py`: API OpenAI, streaming, stringhe di stop, parametri `null`, errori, limite del contesto, rifiuto
   delle richieste da pagine web, ragionamento separato dalla risposta.
 * `test_dequant.py`: decompressione degli esperti contro il caricatore ufficiale di transformers, su byte casuali
@@ -173,9 +191,13 @@ seppia/
   sampling.py    parametri e strategie di campionamento
   server.py      API OpenAI (stdlib)
   tools.py       selftest, bench, profile
+  fused.py       decode di un token con funzioni pure compilate da torch.compile
+  w8.py          pesi densi int8 per riga e operazione registrata per torch.compile
+  messages.py    separazione di ragionamento e risposta
 csrc/cpu/moe_cpu.cpp        esperti su CPU: AVX2/FMA/F16C, AVX-VNNI, OpenMP
 csrc/cuda/moe_kernels.cu    GEMV MoE fuso W4A16/W8A16, riduzione, dequant per il prefill
 csrc/cuda/attention.cu      decode-attention split-K con bias relativo, sink e GQA
+csrc/cuda/w8.cu             prodotto matrice-vettore con pesi int8 per riga
 ```
 
 ## Limiti attuali

@@ -18,6 +18,8 @@ bool launch_decode_attention(const __nv_bfloat16* q, const __nv_bfloat16* K, con
                              const int64_t* kpos, const int64_t* qpos, const float* rel, const float* sinks, int S,
                              int64_t kvstride, int nh, int nkv, int hd, int R, int window, float scale, float* part_m, float* part_l,
                              float* part_acc, __nv_bfloat16* out, cudaStream_t stream);
+bool launch_w8_gemv(const int8_t* q, const float* scale, const __nv_bfloat16* x, __nv_bfloat16* y, int N, int K,
+                    cudaStream_t stream);
 }  // namespace seppia
 
 #define CHECK_CUDA(t) TORCH_CHECK((t).is_cuda() && (t).is_contiguous(), #t " deve essere CUDA e contiguo")
@@ -97,7 +99,24 @@ torch::Tensor decode_attention(torch::Tensor q, torch::Tensor K, torch::Tensor V
   return out;
 }
 
+// y bf16 [1, N] = scale * (q int8 [N, K] @ x bf16 [1, K]); pesi int8 per riga (vedi w8.cu)
+torch::Tensor w8_gemv(torch::Tensor x, torch::Tensor q, torch::Tensor scale) {
+  CHECK_CUDA(x); CHECK_CUDA(q); CHECK_CUDA(scale);
+  TORCH_CHECK(x.scalar_type() == at::kBFloat16 && x.dim() == 2 && x.size(0) == 1, "x deve essere bf16 [1, K]");
+  TORCH_CHECK(q.scalar_type() == at::kChar && q.dim() == 2 && q.size(1) == x.size(1), "q deve essere int8 [N, K]");
+  TORCH_CHECK(scale.scalar_type() == at::kFloat && scale.numel() == q.size(0), "scale deve essere fp32 [N]");
+  const at::cuda::CUDAGuard guard(x.device());
+  auto y = torch::empty({1, q.size(0)}, x.options());
+  const bool ok = seppia::launch_w8_gemv(q.data_ptr<int8_t>(), scale.data_ptr<float>(),
+                                         reinterpret_cast<const __nv_bfloat16*>(x.data_ptr()),
+                                         reinterpret_cast<__nv_bfloat16*>(y.data_ptr()), (int)q.size(0),
+                                         (int)q.size(1), at::cuda::getCurrentCUDAStream());
+  TORCH_CHECK(ok, "w8_gemv: K deve essere multiplo di 16 e al massimo 3072 (K=", q.size(1), ")");
+  return y;
+}
+
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
+  m.def("w8_gemv", &w8_gemv);
   m.def("decode_attention", &decode_attention);
   m.def("moe_gemv", &moe_gemv);
   m.def("moe_reduce", &moe_reduce, py::arg("y"), py::arg("topk"), py::arg("cpu") = py::none());

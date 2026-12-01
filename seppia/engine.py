@@ -46,6 +46,8 @@ class EngineConfig:
     pin_experts: bool = True
     profile_path: str | None = None  # default: <model_dir>/expert_profile.npz
     adaptive: bool = True  # ripianifica gli esperti in VRAM tra una richiesta e l'altra
+    dense_int8: bool = True  # pesi densi int8 per riga (W8A16): meno byte letti e circa 1,2 GB di VRAM in più
+    fuse: bool = True  # decode con regioni fuse da torch.compile (compilazione alla prima volta: qualche minuto)
     verbose: bool = True
 
 
@@ -82,6 +84,12 @@ class Engine:
             print(f"[seppia] {len(self.model.ignored)} tensori non usati ignorati (es. {self.model.ignored[0]})")
         if self.cuda_ext is not None and self.dtype == torch.bfloat16:
             self.model.decode_attn = self.cuda_ext.decode_attention
+        self.dense_saved = 0
+        if ec.dense_int8 and cuda and self.cuda_ext is not None and self.dtype == torch.bfloat16:
+            self.dense_saved = self.model.quantize_dense()
+        self.fused = False
+        if ec.fuse and cuda and self.cuda_ext is not None and self.dtype == torch.bfloat16:
+            self._enable_fused()
         self.session = self.model.new_session(ec.max_ctx)
 
         self.pinned = bool(cuda and ec.pin_experts and store.pin())
@@ -119,6 +127,22 @@ class Engine:
             print(self.report())
 
     # ------------------------------------------------------------------------------------------------------------
+    def _enable_fused(self) -> None:
+        """Compila il decode su una sessione minuscola; se non riesce si prosegue senza fusione."""
+        from .fused import warm_up
+
+        t0 = time.time()
+        try:
+            self.model.enable_fused()
+            warm_up(self.model, self.device)
+            self.fused = True
+            if self.ec.verbose:
+                print(f"[seppia] decode fuso pronto in {time.time() - t0:.0f}s")
+        except Exception as ex:  # noqa: BLE001 - dipende da toolchain e versioni
+            self.model.fused = None
+            warnings.warn(f"fusione dei kernel non disponibile ({type(ex).__name__}: {str(ex)[:200]}); "
+                          "uso il decode normale")
+
     @property
     def max_ctx(self) -> int:
         return self.session.max_len
@@ -152,9 +176,11 @@ class Engine:
         lines = [f"Seppia — Inkling 2 Mini su {self.device} (caricato in {self.load_time:.1f}s)"]
         if self.device.type == "cuda":
             p = torch.cuda.get_device_properties(self.device)
-            dense = sum(t.numel() * t.element_size() for n, t in self.model.w.items() if t.device.type == "cuda")
+            dense = sum(t.nbytes if hasattr(t, "scale") else t.numel() * t.element_size()
+                        for n, t in self.model.w.items() if (t.q if hasattr(t, "scale") else t).device.type == "cuda")
             lines.append(f"  GPU: {p.name}, {p.total_memory / GB:.1f} GB")
-            lines.append(f"  pesi densi in VRAM: {dense / GB:.2f} GB (embedding in RAM)")
+            lines.append(f"  pesi densi in VRAM: {dense / GB:.2f} GB (embedding in RAM)"
+                         + (f", int8 (-{self.dense_saved / GB:.2f} GB)" if self.dense_saved else ""))
             lines.append(f"  KV cache ({self.ec.max_ctx} token): {self.session.nbytes() / GB:.2f} GB")
             lines.append(f"  esperti in VRAM: {self.experts.vram_bytes() / GB:.2f} GB")
             lines.append(f"  memoria allocata: {torch.cuda.memory_allocated() / GB:.2f} GB")
@@ -168,6 +194,7 @@ class Engine:
                      f"(thread CPU: {self.cpu_threads}, kernel CPU {'esatto' if self.ec.cpu_precise else 'int8'})")
         if self.cpu_ext is not None:
             lines.append(f"  ISA CPU: {self.cpu_ext.isa()}")
+        lines.append(f"  decode fuso (torch.compile): {'sì' if self.fused else 'no'}")
         lines.append(f"  CUDA graph: {'sì' if self.graph else 'no'}; profilo esperti: "
                      f"{'caricato' if self.base_counts is not None else 'assente (uniforme, priorità ai layer del loop)'}")
         return "\n".join(lines)
