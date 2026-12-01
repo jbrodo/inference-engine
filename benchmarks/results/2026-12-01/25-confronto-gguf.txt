@@ -1,0 +1,9 @@
+CONFIG Inkling-2-Mini-UD-IQ3_XXS.gguf contro inkling-seppia-iq3 (Seppia), 60 token in greedy
+RISULTATO prompt 0: 60 token iniziali coincidenti su 60 (llama.cpp 60 token, Seppia 60)
+RISULTATO prompt 1: 54 token iniziali coincidenti su 60 (llama.cpp 60 token, Seppia 60)
+RISULTATO   prima differenza: llama.cpp '. I should write a clean' contro Seppia ' complexity. I should write a'
+RISULTATO prompt 2: 56 token iniziali coincidenti su 60 (llama.cpp 60 token, Seppia 60)
+RISULTATO   prima differenza: llama.cpp 'nazionalismo, imperial' contro Seppia 'imperialismo, '
+RISULTATO prompt 3: 24 token iniziali coincidenti su 60 (llama.cpp 60 token, Seppia 60)
+RISULTATO   prima differenza: llama.cpp ' straightforward educational request. I should' contro Seppia ' general educational question about cryptography'
+RISULTATO TOTALE 81% dei token coincidono in prefisso

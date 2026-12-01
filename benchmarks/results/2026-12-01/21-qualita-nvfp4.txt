@@ -1,0 +1,2 @@
+CONFIG modello inkling-seppia-nvfp4, ctx 4096, riserva 1.5 GB, pesi densi int8, decode fuso, profilo auto
+RISULTATO 476 posizioni | KL media 0.00467 | KL massima 0.0677 | stesso token migliore 97.7% | nei primi 5 100.0%

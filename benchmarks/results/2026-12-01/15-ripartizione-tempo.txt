@@ -1,4 +1,4 @@
 CONFIG modello inkling-seppia, ctx 8192, riserva 1.5 GB, pesi densi int8, decode fuso, profilo auto
-RISULTATO 159 token, 29.0 token/s = 34.5 ms/token
-RISULTATO per token: lancio dei grafi 2.2 ms | attesa della GPU 11.0 ms | lavoro CPU 19.6 ms (blocchi MoE con esperti su CPU: 29 su 48)
-RISULTATO kernel CPU puro 16.9 ms per 68 esperti (369 MB): 21.8 GB/s effettivi
+RISULTATO 159 token, 28.4 token/s = 35.2 ms/token
+RISULTATO per token: lancio dei grafi 2.2 ms | attesa della GPU 11.2 ms | lavoro CPU 18.5 ms (blocchi MoE con esperti su CPU: 29 su 48)
+RISULTATO kernel CPU puro 15.8 ms per 70 esperti (379 MB): 24.0 GB/s effettivi

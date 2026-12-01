@@ -1,0 +1,2 @@
+CONFIG modello inkling-seppia-iq3, ctx 4096, riserva 1.5 GB, pesi densi int8, decode fuso, profilo auto
+RISULTATO 476 posizioni | KL media 0.03108 | KL massima 1.1839 | stesso token migliore 93.3% | nei primi 5 100.0%

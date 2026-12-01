@@ -131,22 +131,29 @@ All'avvio Seppia stampa il piano reale (esperti per layer, stima dei millisecond
 
 ### Prestazioni misurate
 
-RTX 3080 Ti, i9-10900K (10 thread), impostazioni predefinite salvo dove indicato. Decode su testi veri (italiano,
-inglese, codice) diversi da quelli del profilo:
+RTX 3080 Ti, i9-10900K (10 thread), RAM con lettura a circa 26 GB/s. Decode su testi veri (italiano, inglese, codice)
+diversi da quelli del profilo; serie `benchmarks/results/2026-12-01`, contesto 32768 salvo dove indicato:
 
 | Configurazione | Decode | Esperti serviti dalla VRAM |
 |---|---|---|
-| Versione iniziale (bf16, senza fusione), con `seppia profile` | circa 20,6 token/s | 76% |
-| **Predefinita** (fusione + pesi int8), con `seppia profile` | **circa 26 token/s** | 77% |
-| **`--ctx 8192`** (consigliata se non ti serve un contesto lungo) | **circa 31 token/s** | 81% |
-| Predefinita, senza profilo di routing | circa 24 token/s | 72% (senza fusione né int8: 16-17 token/s, 67%) |
+| Versione iniziale (pesi bf16, senza fusione) | 16,7 token/s | 71% |
+| **Predefinita** (fusione + pesi densi int8) | **26,2 token/s** | 76% |
+| Predefinita, senza profilo di routing | 22,6 token/s | 70% |
+| Copia con i layer 20-23 in NVFP4 (`seppia requant`) | **28,3 token/s** | 78% |
+| Copia NVFP4 con `--ctx 8192` | **31,4 token/s** | 81% |
 
-Prefill: circa 600 token/s con 6000 token. Il tempo per token è la somma di GPU (circa 14 ms) e CPU (esperti non in
-VRAM, letti dalla RAM a circa 25 GB/s): se il decode è basso, controlla XMP e thread. Per confronto, `llama.cpp` con
-il GGUF `UD-IQ3_XXS` di Unsloth (esperti a circa 3 bit invece di 4,5, quindi qualità diversa) dà sulla stessa
-macchina circa 1000 token/s di prefill e 46-49 token/s di decode (`llama-bench`, `--fit`).
-`--ctx 8192 --vram-reserve 1.0` esaurisce la memoria con un prompt lungo dopo uno corto: non usarlo.
-`seppia bench` usa token casuali: senza `--no-adaptive` salva alla chiusura un profilo ricavato da quelli.
+Le misure cambiano di circa ±10% da una serie all'altra (stato termico, processi in background): per esempio con
+`--ctx 8192` il guadagno va dal nullo al +15% a seconda della serie. Prefill: circa 600 token/s con 6000 token.
+Il tempo per token è la **somma** di GPU (circa 14 ms) e CPU (esperti non in VRAM, letti dalla RAM): se il decode è
+basso, controlla XMP e thread. `--ctx 8192 --vram-reserve 1.0` esaurisce la memoria con un prompt lungo dopo uno corto:
+non usarlo. `seppia bench` usa token casuali: senza `--no-adaptive` salva alla chiusura un profilo ricavato da quelli.
+
+**Qualità** (KL media contro il riferimento bf16 su 476 posizioni di testo; il rumore di base è 0,0018): predefinita
+0,0027, copia NVFP4 0,0047. **Confronto con llama.cpp** sullo stesso hardware, con il GGUF `UD-IQ3_XXS` di Unsloth
+(esperti a circa 3 bit invece di 4,5, quindi un modello di qualità diversa: KL 0,031 convertito da Seppia): 42-46
+token/s su testi veri, 49-51 con `llama-bench`, circa 1000 token/s di prefill.
+
+Metodo, script e risultati grezzi: [benchmarks/README.md](benchmarks/README.md).
 
 ### Ricompressione degli ultimi layer (opzionale)
 
@@ -157,9 +164,25 @@ legge più volentieri, perché pochi stanno in VRAM. `seppia requant` crea una c
 seppia requant ~/models/inkling-seppia ~/models/inkling-seppia-nvfp4
 ```
 
-Misurato sul PC di sviluppo: errore relativo sui pesi 9,6% per matrice; qualità (KL media su testi veri) 0,0039
-contro 0,0026 e stesso token migliore nel 98,3% dei casi contro il 99,6%; decode circa **+17%** con il contesto
-predefinito (30,5 contro 26,1 token/s) e circa +11% con `--ctx 8192` (31,7 contro 28,5). L'originale non viene toccato.
+Errore relativo sui pesi 9,6% per matrice; qualità: KL media 0,0047 contro 0,0027 della predefinita, stesso token
+migliore nel 97,7% dei casi contro il 98,3%; decode circa +8% con il contesto predefinito nella serie sopra (+17% in
+una serie precedente). L'originale non viene toccato.
+
+### Leggere un GGUF (opzionale)
+
+`seppia convert-gguf` converte un GGUF di Inkling 2 Mini (llama.cpp) nel formato di Seppia:
+
+```bash
+pip install gguf
+seppia convert-gguf ~/file.gguf ~/models/inkling-seppia-gguf --tokenizer-dir ~/models/Inkling-2-Mini
+```
+
+Il tokenizer e il chat template vengono dal modello originale (`--tokenizer-dir`). **Gli esperti vengono decodificati
+e ricodificati in NVFP4**: la mappa dei tensori è verificata (tensori non quantizzati identici all'originale; con lo
+stesso GGUF Seppia e llama.cpp generano gli stessi primi token per l'81% del testo), ma non c'è nessun vantaggio di
+memoria o di velocità, e la ricodifica aggiunge un po' di errore. Il vantaggio richiede kernel nativi per i formati del
+GGUF (IQ2/IQ3/IQ4_NL), non ancora scritti. Nel GGUF IQ3_XXS gli esperti `gate_up` hanno errori sui pesi del 19-37% rispetto all'originale (IQ3_XXS, IQ2_S,
+IQ2_XXS); l'effetto sulla qualità è nella tabella di `benchmarks/README.md`.
 
 ## Correttezza
 
@@ -176,6 +199,9 @@ pip install pytest && pytest tests/ -s
 * `test_hybrid.py`: metà esperti "in VRAM" e metà sul kernel CPU C++, percorsi decode e prefill, ripianificazione.
 * `test_engine.py`: generazione greedy identica a transformers, riuso del prefisso tra turni.
 * `test_cpu_kernels.py`: kernel AVX2 contro il riferimento (esatto: ~3e-7).
+* `test_requant.py`: ricompressione MXFP8 → NVFP4 e quantizzatore NVFP4 (solo CPU).
+* `test_gguf_convert.py`: convertitore GGUF contro un modello convertito dall'originale; si salta se non indichi
+  `SEPPIA_TEST_GGUF` e `SEPPIA_TEST_MODEL` (file grandi).
 * `test_w8.py`: kernel int8 contro il riferimento, anche dentro `torch.compile` e un CUDA graph (serve una GPU).
 * `test_fused.py`: decode fuso contro decode normale in fp32 (errore ~1e-6; serve una GPU).
 * `test_server.py`: API OpenAI, streaming, stringhe di stop, parametri `null`, errori, limite del contesto, rifiuto
@@ -204,6 +230,8 @@ seppia/
   sampling.py    parametri e strategie di campionamento
   server.py      API OpenAI (stdlib)
   tools.py       selftest, bench, profile
+  requant.py     ricompressione MXFP8 -> NVFP4 di un modello convertito
+  gguf_convert.py  conversione di un GGUF di Inkling 2 Mini nel formato Seppia
   fused.py       decode di un token con funzioni pure compilate da torch.compile
   w8.py          pesi densi int8 per riga e operazione registrata per torch.compile
   messages.py    separazione di ragionamento e risposta
