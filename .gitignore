@@ -4,3 +4,4 @@ build/
 *.so
 expert_profile.npz
 .venv/
+benchmarks/results/*/riferimento.pt

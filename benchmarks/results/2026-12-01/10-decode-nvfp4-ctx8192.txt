@@ -1,0 +1,6 @@
+CONFIG modello inkling-seppia-nvfp4, ctx 8192, riserva 1.5 GB, pesi densi int8, decode fuso, profilo auto
+CONFIG esperti in VRAM 1638/3072, fusione sì, CUDA graph sì
+RISULTATO italiano    33.5 token/s  (597 token, esperti in VRAM 82%)
+RISULTATO inglese     36.0 token/s  (398 token, esperti in VRAM 85%)
+RISULTATO codice      27.4 token/s  (597 token, esperti in VRAM 77%)
+RISULTATO TOTALE     31.4 token/s  (1592 token, esperti in VRAM 81.2%)

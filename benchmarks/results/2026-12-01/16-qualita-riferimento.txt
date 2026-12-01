@@ -1,0 +1,1 @@
+RISULTATO riferimento salvato in benchmarks/results/2026-12-01/riferimento.pt (modello inkling-seppia, ctx 4096, riserva 1.5 GB, pesi densi bf16, decode normale, profilo auto)

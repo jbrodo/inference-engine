@@ -1,0 +1,2 @@
+CONFIG modello inkling-seppia, ctx 4096, riserva 1.5 GB, pesi densi bf16, decode normale, profilo auto
+RISULTATO 476 posizioni | KL media 0.00181 | KL massima 0.0374 | stesso token migliore 98.3% | nei primi 5 100.0%

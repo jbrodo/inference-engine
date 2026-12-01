@@ -15,6 +15,7 @@ dependencies = [
   "ninja",
   "psutil",
   "huggingface_hub",
+  "gguf",  # lettura dei file GGUF (seppia convert-gguf)
 ]
 
 [project.scripts]

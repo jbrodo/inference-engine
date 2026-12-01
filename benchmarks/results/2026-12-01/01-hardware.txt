@@ -1,0 +1,13 @@
+SISTEMA CPU: Intel(R) Core(TM) i9-10900K CPU @ 3.70GHz | 20 thread logici
+SISTEMA GPU: NVIDIA GeForce RTX 3080 Ti, 12288 MiB, 3, 16
+SISTEMA governor: powersave | RAM totale: 63 GB
+SISTEMA software: torch 2.6.0+cu124 | CUDA 12.4
+RISULTATO lettura RAM,  4 thread:  26.8 GB/s
+RISULTATO lettura RAM,  8 thread:  25.9 GB/s
+RISULTATO lettura RAM, 10 thread:  25.2 GB/s
+RISULTATO lettura RAM, 20 thread:  26.8 GB/s
+RISULTATO lettura RAM, 10 thread, memoria pinned:  27.6 GB/s
+RISULTATO PCIe host->GPU (pinned):  13.1 GB/s
+RISULTATO CPU da sola       : cpu  26.7 GB/s
+RISULTATO GPU da sola       : gpu  13.1 GB/s
+RISULTATO CPU + GPU insieme : cpu  17.1 GB/s, gpu  11.2 GB/s (totale 28.3)

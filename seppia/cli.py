@@ -92,6 +92,11 @@ def main(argv=None):
     p.add_argument("hf_dir")
     p.add_argument("out_dir")
 
+    p = sub.add_parser("convert-gguf", help="converte un GGUF di Inkling 2 Mini (llama.cpp) nel formato Seppia")
+    p.add_argument("gguf")
+    p.add_argument("out_dir")
+    p.add_argument("--tokenizer-dir", required=True, help="cartella del modello originale (tokenizer e chat template)")
+
     p = sub.add_parser("requant", help="copia un modello convertito ricomprimendo in NVFP4 gli esperti MXFP8")
     p.add_argument("src")
     p.add_argument("dst")
@@ -135,6 +140,11 @@ def main(argv=None):
         from .convert import convert
 
         return convert(a.hf_dir, a.out_dir)
+    if a.cmd == "convert-gguf":
+        from .gguf_convert import convert_gguf
+
+        convert_gguf(a.gguf, a.out_dir, a.tokenizer_dir)
+        return 0
     if a.cmd == "requant":
         from .requant import requant
 

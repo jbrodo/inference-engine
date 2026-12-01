@@ -1,0 +1,16 @@
+CONFIG modello inkling-seppia, ctx 8192, riserva 1.5 GB, pesi densi int8, decode fuso, profilo auto
+RISULTATO kernel per token 4059; tempo GPU occupato per token 14.4 ms; sotto i 6 microsecondi 91%
+RISULTATO GEMV int8 (mio)                                               241 lanci   3.03 ms
+RISULTATO Triton (regioni fuse)                                        1357 lanci   2.20 ms
+RISULTATO MoE gate/up (mio)                                              48 lanci   1.91 ms
+RISULTATO decode-attention (mio)                                         96 lanci   1.59 ms
+RISULTATO cuBLAS gemv                                                   488 lanci   1.39 ms
+RISULTATO MoE down (mio)                                                 48 lanci   1.04 ms
+RISULTATO cuBLAS gemm                                                   112 lanci   0.54 ms
+RISULTATO PyTorch: at::native::unrolled_elementwise_kernel              194 lanci   0.42 ms
+RISULTATO PyTorch: at::native::vectorized_elementwise_kernel            338 lanci   0.41 ms
+RISULTATO PyTorch: at::native::index_elementwise_kernel                 144 lanci   0.33 ms
+RISULTATO PyTorch: memcpy32_post                                        280 lanci   0.29 ms
+RISULTATO PyTorch: dot_kernel                                           136 lanci   0.24 ms
+RISULTATO Memcpy                                                        183 lanci   0.22 ms
+RISULTATO PyTorch: at::native::sbtopk::gatherTopK                        48 lanci   0.21 ms

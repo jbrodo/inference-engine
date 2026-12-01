@@ -1,0 +1,7 @@
+CONFIG llama.cpp Inkling-2-Mini-UD-IQ3_XXS.gguf, ctx 8192, --fit, flash attention
+RISULTATO llama-bench pp512: 958.38 ± 192.55 token/s (CUDA)
+RISULTATO llama-bench tg256: 49.26 ± 3.08 token/s (CUDA)
+RISULTATO llama-server italiano    42.7 token/s  (597 token)
+RISULTATO llama-server inglese     41.6 token/s  (398 token)
+RISULTATO llama-server codice      41.5 token/s  (597 token)
+RISULTATO llama-server TOTALE     41.9 token/s  (1592 token)

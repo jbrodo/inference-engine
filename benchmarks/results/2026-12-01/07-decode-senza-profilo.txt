@@ -1,0 +1,6 @@
+CONFIG modello inkling-seppia, ctx 32768, riserva 1.5 GB, pesi densi int8, decode fuso, profilo none
+CONFIG esperti in VRAM 1448/3072, fusione sì, CUDA graph sì
+RISULTATO italiano    23.1 token/s  (597 token, esperti in VRAM 70%)
+RISULTATO inglese     23.0 token/s  (398 token, esperti in VRAM 70%)
+RISULTATO codice      21.9 token/s  (597 token, esperti in VRAM 70%)
+RISULTATO TOTALE     22.6 token/s  (1592 token, esperti in VRAM 70.3%)
